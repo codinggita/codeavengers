@@ -1,19 +1,22 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { X, Settings, ShieldCheck } from 'lucide-react';
+import { X, Settings, ShieldCheck, FileText, Loader2 } from 'lucide-react';
 import ChatInterface from '../components/ChatInterface';
-import { createConversation } from '../services/api';
+import { createConversation, generateReport } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 
 export default function Assessment() {
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [isComplete, setIsComplete] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
+  const [isGeneratingReport, setIsGeneratingReport] = useState(false);
+  const [reportError, setReportError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (authLoading) return;
     const startConversation = async () => {
       try {
         const conv = await createConversation(user?.id);
@@ -26,13 +29,24 @@ export default function Assessment() {
       }
     };
     startConversation();
-  }, [user]);
+  }, [user, authLoading]);
 
   const handleComplete = () => {
     setIsComplete(true);
-    setTimeout(() => {
-      navigate('/processing');
-    }, 1500);
+  };
+
+  const handleGenerateReport = async () => {
+    if (!conversationId) return;
+    setIsGeneratingReport(true);
+    setReportError(null);
+    try {
+      const report = await generateReport(conversationId);
+      navigate('/report/' + report._id);
+    } catch (error: any) {
+      console.error('Error generating report:', error);
+      setReportError(error?.response?.data?.error || 'Failed to generate report. Please try again.');
+      setIsGeneratingReport(false);
+    }
   };
 
   if (isLoading) {
@@ -117,6 +131,38 @@ export default function Assessment() {
               />
             )}
           </div>
+
+          {/* Generate Report Button */}
+          {isComplete && (
+            <div className="p-4 md:p-6 border-t" style={{ borderColor: 'var(--theme-border)' }}>
+              {reportError && (
+                <div className="mb-3 p-3 rounded-lg text-sm" style={{ backgroundColor: 'var(--theme-error-light)', color: 'var(--theme-error)' }}>
+                  {reportError}
+                </div>
+              )}
+              <button
+                onClick={handleGenerateReport}
+                disabled={isGeneratingReport}
+                className="w-full py-3 px-4 rounded-lg font-semibold text-sm flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                style={{
+                  backgroundColor: isGeneratingReport ? 'var(--theme-border)' : 'var(--theme-brand)',
+                  color: isGeneratingReport ? 'var(--theme-text-muted)' : '#fff',
+                }}
+              >
+                {isGeneratingReport ? (
+                  <>
+                    <Loader2 size={16} className="animate-spin" />
+                    Generating Report...
+                  </>
+                ) : (
+                  <>
+                    <FileText size={16} />
+                    Generate Report
+                  </>
+                )}
+              </button>
+            </div>
+          )}
         </div>
       </main>
     </div>

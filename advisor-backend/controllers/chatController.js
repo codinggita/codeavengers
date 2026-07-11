@@ -21,6 +21,23 @@ exports.sendMessage = async (req, res) => {
 
     conversation.messages.push({ role: 'user', content: content });
     console.log('Getting AI response for:', content);
+    console.log('Conversation history length:', conversation.messages.length - 1);
+
+    await extractProfile(conversation);
+
+    const reportKeywords = /\b(generate|create|show|give|make|build|start).*(report|briefing|analysis|portfolio|recommendation)/i;
+    const profile = conversation.profile || {};
+    const hasAll = ['riskTolerance', 'investmentHorizon', 'monthlyAmount'].every(f => profile[f] != null);
+
+    if (reportKeywords.test(content) && hasAll) {
+      conversation.messages.push({ role: 'assistant', content: 'Your profile is complete! Generating your personalized report now...' });
+      conversation.completed = true;
+      await conversation.save();
+      return res.json({
+        message: 'Your profile is complete! Generating your personalized report now...',
+        conversation: conversation
+      });
+    }
 
     let aiResponse = await groqService.getConversationResponse(
       conversation.messages.slice(0, -1),
@@ -28,8 +45,16 @@ exports.sendMessage = async (req, res) => {
       conversation.profile
     );
 
+    console.log('AI response:', aiResponse.substring(0, 100));
     conversation.messages.push({ role: 'assistant', content: aiResponse });
     await extractProfile(conversation);
+
+    const hasAllAfter = ['riskTolerance', 'investmentHorizon', 'monthlyAmount'].every(f => profile[f] != null);
+    if (hasAllAfter && !conversation.completed) {
+      conversation.completed = true;
+      aiResponse += '\n\nI have all the information I need! Say "generate report" to see your personalized recommendations.';
+    }
+
     await conversation.save();
 
     res.json({ message: aiResponse, conversation: conversation });

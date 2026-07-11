@@ -5,6 +5,9 @@ const conversationController = require('../controllers/conversationController');
 // Create new conversation
 router.post('/', conversationController.createConversation);
 
+// Get all conversations for a user
+router.get('/user/:userId', conversationController.getUserConversations);
+
 // Get conversation by ID
 router.get('/:id', conversationController.getConversation);
 

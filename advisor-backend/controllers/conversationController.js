@@ -33,6 +33,20 @@ exports.getConversation = async (req, res) => {
   }
 };
 
+// Get all conversations for a user
+exports.getUserConversations = async (req, res) => {
+  try {
+    const { userId } = req.params;
+    if (!userId) {
+      return res.status(400).json({ error: 'User ID is required' });
+    }
+    const conversations = await Conversation.find({ userId }).sort({ createdAt: -1 });
+    res.json(conversations);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
 // Add message to conversation
 exports.addMessage = async (req, res) => {
   try {
