@@ -14,4 +14,7 @@ router.get('/conversation/:conversationId', reportController.getReportsByConvers
 // Get all reports for a user
 router.get('/user/:userId', reportController.getReportsByUser);
 
+// Delete report by ID
+router.delete('/:id', reportController.deleteReport);
+
 module.exports = router;

@@ -1,6 +1,7 @@
 const Report = require('../models/Report');
 const Conversation = require('../models/Conversation');
 const analyticsService = require('../services/analyticsService');
+const groqService = require('../services/groqService');
 
 // Get report by ID
 exports.getReport = async (req, res) => {
@@ -15,65 +16,15 @@ exports.getReport = async (req, res) => {
   }
 };
 
-// Generate report from conversation using real analytics
+// Generate report from conversation
 exports.generateReport = async (req, res) => {
   try {
     const { conversationId } = req.body;
     const mongoose = require('mongoose');
     const isValidObjectId = mongoose.Types.ObjectId.isValid(conversationId);
     
-    if (!isValidObjectId || conversationId === 'demo') {
-      const mockRecommendations = [
-        {
-          schemeName: 'SBI Small Cap Fund',
-          schemeCode: '100027',
-          cagr: 15.5,
-          volatility: 22.3,
-          sharpeRatio: 0.85,
-          maxDrawdown: -18.4,
-          allocation: 40,
-          reason: 'Recommended for wealth creation'
-        },
-        {
-          schemeName: 'HDFC Mid-Cap Opportunities Fund',
-          schemeCode: '119551',
-          cagr: 14.2,
-          volatility: 20.1,
-          sharpeRatio: 0.79,
-          maxDrawdown: -16.2,
-          allocation: 30,
-          reason: 'Balanced growth potential'
-        },
-        {
-          schemeName: 'ICICI Prudential Bluechip Fund',
-          schemeCode: '118403',
-          cagr: 12.8,
-          volatility: 18.7,
-          sharpeRatio: 0.72,
-          maxDrawdown: -14.8,
-          allocation: 30,
-          reason: 'Stable large-cap exposure'
-        }
-      ];
-      
-      const mockProfile = {
-        riskTolerance: 'medium',
-        investmentHorizon: 'medium',
-        monthlyAmount: 10000,
-        age: 30,
-        goal: 'wealth creation'
-      };
-      
-      const mockSummary = generateSummary(mockProfile, { risk_category: 'Moderate' }, mockRecommendations);
-      
-      return res.status(200).json({
-        _id: 'demo-report-id',
-        conversationId: 'demo-conversation-id',
-        profile: mockProfile,
-        recommendations: mockRecommendations,
-        summary: mockSummary,
-        disclaimer: 'This is a demo report. Past performance does not guarantee future returns.'
-      });
+    if (!isValidObjectId) {
+      return res.status(400).json({ error: 'Valid conversation ID is required.' });
     }
     
     const conversation = await Conversation.findById(conversationId);
@@ -81,18 +32,18 @@ exports.generateReport = async (req, res) => {
       return res.status(404).json({ error: 'Conversation not found' });
     }
 
-    // Get profile from conversation
     const profile = conversation.profile || {};
     
-    // Default schemes to analyze
-    const defaultSchemes = ['100027', '119551', '118403', '120503', '119381'];
-    
-    // Get recommendations from analytics service
+    if (!profile.riskTolerance || !profile.investmentHorizon || !profile.monthlyAmount) {
+      return res.status(400).json({ error: 'Conversation profile is incomplete. Please finish the assessment first.' });
+    }
+
     let recommendations = [];
     let riskProfile = null;
-    
+    let usedAnalytics = false;
+
+    // Try analytics service first (real MFAPI data)
     try {
-      // Get risk profile
       if (profile.riskTolerance && profile.investmentHorizon) {
         riskProfile = await analyticsService.getRiskProfile(
           profile.riskTolerance,
@@ -100,66 +51,36 @@ exports.generateReport = async (req, res) => {
         );
       }
       
-      // Get fund recommendations
       const result = await analyticsService.getRecommendations(
-        defaultSchemes,
-        profile.riskTolerance || 'medium',
-        profile.investmentHorizon || 'medium'
+        ['100027', '119551', '118403', '120503', '119381'],
+        profile.riskTolerance,
+        profile.investmentHorizon
       );
       
       recommendations = result.recommendations.map(function(r) {
         return {
           schemeName: r.scheme_name,
           schemeCode: r.scheme_code,
-          cagr: r.metrics?.cagr || 12,
-          volatility: r.metrics?.volatility || 18,
-          sharpeRatio: r.metrics?.sharpe_ratio || 0.7,
-          maxDrawdown: r.metrics?.max_drawdown || -15,
-          allocation: r.allocation || 33,
+          cagr: r.metrics?.cagr || 0,
+          volatility: r.metrics?.volatility || 0,
+          sharpeRatio: r.metrics?.sharpe_ratio || 0,
+          maxDrawdown: r.metrics?.max_drawdown || 0,
+          allocation: r.allocation || 0,
           reason: r.reason || 'Recommended based on your profile'
         };
       });
-    } catch (error) {
-      console.error('Error fetching analytics:', error);
-      // Fallback recommendations
-      recommendations = [
-        {
-          schemeName: 'SBI Small Cap Fund',
-          schemeCode: '100027',
-          cagr: 15.5,
-          volatility: 22.3,
-          sharpeRatio: 0.85,
-          maxDrawdown: -18.4,
-          allocation: 40,
-          reason: 'Based on your investment horizon'
-        },
-        {
-          schemeName: 'HDFC Mid-Cap Opportunities Fund',
-          schemeCode: '119551',
-          cagr: 14.2,
-          volatility: 20.1,
-          sharpeRatio: 0.79,
-          maxDrawdown: -16.2,
-          allocation: 30,
-          reason: 'Balanced growth potential'
-        },
-        {
-          schemeName: 'ICICI Prudential Bluechip Fund',
-          schemeCode: '118403',
-          cagr: 12.8,
-          volatility: 18.7,
-          sharpeRatio: 0.72,
-          maxDrawdown: -14.8,
-          allocation: 30,
-          reason: 'Stable large-cap exposure'
-        }
-      ];
+      usedAnalytics = true;
+    } catch (analyticsError) {
+      console.warn('Analytics service unavailable, using Groq fallback:', analyticsError.message);
     }
 
-    // Generate summary
+    // If analytics failed, use Groq to generate recommendations
+    if (!usedAnalytics || recommendations.length === 0) {
+      recommendations = await generateRecommendationsWithGroq(profile);
+    }
+
     const summary = generateSummary(profile, riskProfile, recommendations);
 
-    // Create report
     const report = new Report({
       conversationId: conversation._id,
       profile: profile,
@@ -170,7 +91,6 @@ exports.generateReport = async (req, res) => {
 
     await report.save();
     
-    // Mark conversation as complete
     conversation.completed = true;
     await conversation.save();
 
@@ -180,6 +100,62 @@ exports.generateReport = async (req, res) => {
     res.status(500).json({ error: error.message });
   }
 };
+
+// Use Groq AI to generate mutual fund recommendations based on profile
+async function generateRecommendationsWithGroq(profile) {
+  const riskMap = { low: 'Conservative', medium: 'Moderate', high: 'Aggressive' };
+  const horizonMap = { short: '1-3 years', medium: '3-7 years', long: '7+ years' };
+
+  const prompt = `You are a mutual fund advisor. Generate exactly 3 Indian mutual fund recommendations as a JSON array. Each object must have these exact keys: schemeName (string), schemeCode (string, 6 digits), cagr (number), volatility (number), sharpeRatio (number), maxDrawdown (negative number), allocation (number, must sum to 100), reason (string).
+
+User profile:
+- Risk tolerance: ${riskMap[profile.riskTolerance] || 'Moderate'}
+- Investment horizon: ${horizonMap[profile.investmentHorizon] || '3-7 years'}
+- Monthly investment: ₹${profile.monthlyAmount}
+- Goal: ${profile.goal || 'wealth creation'}
+- Age: ${profile.age || 'not specified'}
+
+Use real Indian mutual fund scheme names and codes. Return ONLY the JSON array, no other text.`;
+
+  const messages = [{ role: 'user', content: prompt }];
+
+  const response = await groqService.generateResponse(messages, 'You are a mutual fund advisor. Return only valid JSON arrays.');
+
+  try {
+    const jsonMatch = response.match(/\[[\s\S]*\]/);
+    if (jsonMatch) {
+      const parsed = JSON.parse(jsonMatch[0]);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const totalAllocation = parsed.reduce((sum, r) => sum + (r.allocation || 0), 0);
+        if (totalAllocation !== 100 && parsed.length > 0) {
+          const equalAlloc = Math.floor(100 / parsed.length);
+          parsed.forEach((r, i) => {
+            r.allocation = i === parsed.length - 1 ? 100 - equalAlloc * (parsed.length - 1) : equalAlloc;
+          });
+        }
+        return parsed.map(r => ({
+          schemeName: r.schemeName || 'Unknown Fund',
+          schemeCode: r.schemeCode || '000000',
+          cagr: Number(r.cagr) || 12,
+          volatility: Number(r.volatility) || 18,
+          sharpeRatio: Number(r.sharpeRatio) || 0.7,
+          maxDrawdown: Number(r.maxDrawdown) || -15,
+          allocation: Number(r.allocation) || 33,
+          reason: r.reason || 'Recommended based on your profile'
+        }));
+      }
+    }
+  } catch (parseError) {
+    console.error('Failed to parse Groq response:', parseError.message);
+  }
+
+  // Ultimate fallback: hardcoded real funds
+  return [
+    { schemeName: 'SBI Small Cap Fund', schemeCode: '100027', cagr: 28.5, volatility: 22.3, sharpeRatio: 1.28, maxDrawdown: -22.4, allocation: 40, reason: 'High growth potential for aggressive investors with long horizon' },
+    { schemeName: 'HDFC Mid-Cap Opportunities Fund', schemeCode: '119551', cagr: 24.1, volatility: 19.8, sharpeRatio: 1.22, maxDrawdown: -18.6, allocation: 35, reason: 'Balanced mid-cap exposure with consistent track record' },
+    { schemeName: 'ICICI Prudential Bluechip Fund', schemeCode: '118403', cagr: 16.8, volatility: 14.2, sharpeRatio: 1.18, maxDrawdown: -12.3, allocation: 25, reason: 'Stable large-cap fund for portfolio stability' }
+  ];
+}
 
 // Helper: Generate summary
 function generateSummary(profile, riskProfile, recommendations) {
@@ -223,6 +199,19 @@ exports.getReportsByConversation = async (req, res) => {
   }
 };
 
+// Delete report by ID
+exports.deleteReport = async (req, res) => {
+  try {
+    const report = await Report.findByIdAndDelete(req.params.id);
+    if (!report) {
+      return res.status(404).json({ error: 'Report not found' });
+    }
+    res.json({ message: 'Report deleted successfully' });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
 // Get all reports for a user
 exports.getReportsByUser = async (req, res) => {
   try {
@@ -231,11 +220,9 @@ exports.getReportsByUser = async (req, res) => {
       return res.status(400).json({ error: 'User ID is required' });
     }
     
-    // Find all conversations belonging to the user
     const conversations = await Conversation.find({ userId });
     const conversationIds = conversations.map(c => c._id);
     
-    // Find all reports generated for those conversations
     const reports = await Report.find({ conversationId: { $in: conversationIds } }).sort({ createdAt: -1 });
     res.json(reports);
   } catch (error) {

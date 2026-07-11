@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import ReportDisplay from '../components/ReportDisplay';
 import { generateReport, getReport } from '../services/api';
 
 export default function Report() {
   const navigate = useNavigate();
+  const { id } = useParams();
   const [report, setReport] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -13,13 +14,18 @@ export default function Report() {
   useEffect(() => {
     const fetchReport = async () => {
       try {
-        const viewReportId = localStorage.getItem('viewReportId');
-        if (viewReportId) {
-          const result = await getReport(viewReportId);
+        const reportId = id || localStorage.getItem('viewReportId');
+        if (reportId) {
+          const result = await getReport(reportId);
           setReport(result);
-          localStorage.removeItem('viewReportId'); // clear it
+          localStorage.removeItem('viewReportId');
         } else {
-          const conversationId = localStorage.getItem('conversationId') || 'demo';
+          const conversationId = localStorage.getItem('conversationId');
+          if (!conversationId) {
+            setError('No conversation found. Please start a new assessment.');
+            setIsLoading(false);
+            return;
+          }
           const result = await generateReport(conversationId);
           setReport(result);
         }
@@ -31,7 +37,7 @@ export default function Report() {
       }
     };
     fetchReport();
-  }, []);
+  }, [id]);
 
   const handleNewChat = () => {
     navigate('/disclaimer');

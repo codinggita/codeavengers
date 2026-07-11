@@ -18,10 +18,14 @@ class GroqService {
 
   async generateResponse(messages, systemPrompt = '') {
     if (!this.apiKey) {
+      console.error('No GROQ_API_KEY set');
       return this.getFallbackResponse(messages);
     }
 
     try {
+      console.log('Calling Groq API with model:', this.model);
+      console.log('Messages count:', messages.length);
+      
       const completion = await this.client.chat.completions.create({
         model: this.model,
         messages: [
@@ -36,13 +40,20 @@ class GroqService {
         top_p: 0.9,
       });
 
-      return completion.choices[0]?.message?.content || this.getFallbackResponse(messages);
+      const response = completion.choices[0]?.message?.content;
+      console.log('Groq response:', response?.substring(0, 100));
+      return response || this.getFallbackResponse(messages);
     } catch (error) {
       console.error('Groq API error:', error.message);
+      console.error('Error status:', error.status);
+      console.error('Error code:', error.code);
+      
       if (error.status === 429) {
         return 'The AI service is currently busy. Please wait a moment and try again.';
       }
-      return this.getFallbackResponse(messages);
+      
+      // Return error message instead of silent fallback
+      return 'I apologize, but I encountered an error processing your request. Please try again.';
     }
   }
 
@@ -106,7 +117,7 @@ class GroqService {
     systemPrompt += '- Keep responses concise and conversational\n';
     systemPrompt += '- Ask one question at a time';
 
-    const messages = [...conversationHistory, { role: 'user', content: userMessage }];
+    const messages = [...conversationHistory.map(m => ({ role: m.role, content: m.content })), { role: 'user', content: userMessage }];
 
     try {
       return await this.generateResponse(messages, systemPrompt);

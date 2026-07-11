@@ -41,6 +41,7 @@ function App() {
               <Route path="/assessment" element={<Assessment />} />
               <Route path="/processing" element={<Processing />} />
               <Route path="/report" element={<Report />} />
+              <Route path="/report/:id" element={<Report />} />
               <Route path="/dashboard" element={<Dashboard />} />
             </Route>
 

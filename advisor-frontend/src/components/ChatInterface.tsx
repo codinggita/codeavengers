@@ -12,7 +12,15 @@ interface ChatInterfaceProps {
 }
 
 const ChatInterface: React.FC<ChatInterfaceProps> = ({ conversationId, onMessageSent, onComplete }) => {
-  const [messages, setMessages] = useState<Array<{ role: string; content: string }>>([]);
+  const [messages, setMessages] = useState<Array<{ role: string; content: string }>>(() => {
+    if (conversationId) {
+      const saved = localStorage.getItem('chat_messages_' + conversationId);
+      if (saved) {
+        try { return JSON.parse(saved); } catch { return []; }
+      }
+    }
+    return [];
+  });
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [isListening, setIsListening] = useState(false);
@@ -32,6 +40,12 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ conversationId, onMessage
   useEffect(() => {
     scrollToBottom();
   }, [messages, isLoading]);
+
+  useEffect(() => {
+    if (conversationId && messages.length > 0) {
+      localStorage.setItem('chat_messages_' + conversationId, JSON.stringify(messages));
+    }
+  }, [messages, conversationId]);
 
   const handleVoiceTranscript = (transcript: string) => {
     if (transcript && transcript.trim()) {
